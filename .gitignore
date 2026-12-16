@@ -1,0 +1,15 @@
+__pycache__/
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+
+# Keep local model files, training outputs and personal logs out of Git.
+/ai/artifacts/
+/ai/private/
+/ai/runs/
+*.gguf
+*.safetensors
+*.pt
+*.pth
