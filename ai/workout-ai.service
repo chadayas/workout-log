@@ -1,0 +1,22 @@
+[Unit]
+Description=Workout Log local Qwen3 inference
+After=local-fs.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/workout-ai/llama-b13359
+Environment=LD_LIBRARY_PATH=/opt/workout-ai/llama-b13359
+ExecStart=/opt/workout-ai/llama-b13359/llama-server --model /opt/workout-ai/Qwen3-0.6B-Q8_0.gguf --host 127.0.0.1 --port 8181 --ctx-size 2048 --parallel 1 --threads 2 --reasoning off --no-webui
+Restart=on-failure
+RestartSec=10
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
