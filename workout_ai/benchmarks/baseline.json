@@ -1,0 +1,23 @@
+{
+  "source": "Single installation smoke test, 2026-12-16 UTC. Non-streaming; not a repeated benchmark.",
+  "cpu": "Intel Celeron N3350",
+  "threads": 2,
+  "runtime": "llama.cpp b13359-123d31f78",
+  "model": "Qwen3-0.6B-Q8_0.gguf",
+  "context_size": 2048,
+  "reasoning": "off",
+  "prompt": "Extract exercise, weight_lbs, reps, sets as JSON only: bench press 225 lbs for 10 reps, 3 sets.",
+  "temperature": 0,
+  "max_tokens": 60,
+  "response": "```json\n{\n  \"exercise\": \"bench press\",\n  \"weight_lbs\": 225,\n  \"reps\": 10,\n  \"sets\": 3\n}\n```",
+  "startup_ms": 2220.184,
+  "prompt_tokens": 43,
+  "prompt_ms": 5012.285,
+  "prompt_tokens_per_second": 8.57892158965422,
+  "generated_tokens": 42,
+  "generation_ms": 7861.476,
+  "generation_tokens_per_second": 5.215305624541753,
+  "inference_ms": 12873.761,
+  "service_memory_current_bytes_after_request": 305745920,
+  "time_to_first_token_ms": null
+}

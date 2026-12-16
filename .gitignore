@@ -6,9 +6,9 @@ __pycache__/
 *.db-*
 
 # Keep local model files, training outputs and personal logs out of Git.
-/ai/artifacts/
-/ai/private/
-/ai/runs/
+/workout_ai/artifacts/
+/workout_ai/private/
+/workout_ai/runs/
 *.gguf
 *.safetensors
 *.pt

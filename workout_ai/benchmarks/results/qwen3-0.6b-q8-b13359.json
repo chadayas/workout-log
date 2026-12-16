@@ -1,0 +1,176 @@
+{
+  "started_utc": "2026-12-16T06:18:25.354486+00:00",
+  "options": {
+    "temperature": 0,
+    "max_tokens": 60,
+    "stream": true,
+    "cache_prompt": false
+  },
+  "cases": {
+    "exercise": {
+      "prompt": "Extract exercise, weight_lbs, reps, sets as JSON only: bench press 225 lbs for 10 reps, 3 sets.",
+      "expected": {
+        "exercise": "bench press",
+        "weight_lbs": 225,
+        "reps": 10,
+        "sets": 3
+      },
+      "samples": [
+        {
+          "model": "/opt/workout-ai/Qwen3-0.6B-Q8_0.gguf",
+          "runtime": "b13359-123d31f78",
+          "response": "```json\n{\n  \"exercise\": \"bench press\",\n  \"weight_lbs\": 225,\n  \"reps\": 10,\n  \"sets\": 3\n}\n```",
+          "fields_match": true,
+          "ttft_ms": 5068.4,
+          "elapsed_ms": 12991.34,
+          "service_memory_bytes_after_request": 371052544,
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 43,
+            "prompt_ms": 5015.06,
+            "prompt_per_token_ms": 116.6293023255814,
+            "prompt_per_second": 8.574174586146526,
+            "predicted_n": 42,
+            "predicted_ms": 7921.217,
+            "predicted_per_token_ms": 193.20041463414634,
+            "predicted_per_second": 5.175972328494472
+          }
+        },
+        {
+          "model": "/opt/workout-ai/Qwen3-0.6B-Q8_0.gguf",
+          "runtime": "b13359-123d31f78",
+          "response": "```json\n{\n  \"exercise\": \"bench press\",\n  \"weight_lbs\": 225,\n  \"reps\": 10,\n  \"sets\": 3\n}\n```",
+          "fields_match": true,
+          "ttft_ms": 5029.5,
+          "elapsed_ms": 12930.0,
+          "service_memory_bytes_after_request": 371249152,
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 43,
+            "prompt_ms": 5025.963,
+            "prompt_per_token_ms": 116.88286046511627,
+            "prompt_per_second": 8.555574324761245,
+            "predicted_n": 42,
+            "predicted_ms": 7900.128,
+            "predicted_per_token_ms": 192.6860487804878,
+            "predicted_per_second": 5.189789329995666
+          }
+        }
+      ],
+      "mean": {
+        "ttft_ms": 5048.95,
+        "elapsed_ms": 12960.67,
+        "prompt_per_second": 8.564874455453886,
+        "predicted_per_second": 5.182880829245069
+      }
+    },
+    "weight": {
+      "prompt": "Extract body_weight_lbs as JSON only: I weighed 201.4 lbs this morning.",
+      "expected": {
+        "body_weight_lbs": 201.4
+      },
+      "samples": [
+        {
+          "model": "/opt/workout-ai/Qwen3-0.6B-Q8_0.gguf",
+          "runtime": "b13359-123d31f78",
+          "response": "```json\n{\n  \"body_weight_lbs\": \"201.4\"\n}\n```",
+          "fields_match": false,
+          "ttft_ms": 3865.47,
+          "elapsed_ms": 7648.9,
+          "service_memory_bytes_after_request": 380596224,
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 33,
+            "prompt_ms": 3852.122,
+            "prompt_per_token_ms": 116.7309696969697,
+            "prompt_per_second": 8.56670686961628,
+            "predicted_n": 21,
+            "predicted_ms": 3782.981,
+            "predicted_per_token_ms": 189.14905000000002,
+            "predicted_per_second": 5.286835963490168
+          }
+        },
+        {
+          "model": "/opt/workout-ai/Qwen3-0.6B-Q8_0.gguf",
+          "runtime": "b13359-123d31f78",
+          "response": "```json\n{\n  \"body_weight_lbs\": \"201.4\"\n}\n```",
+          "fields_match": false,
+          "ttft_ms": 3864.11,
+          "elapsed_ms": 7638.89,
+          "service_memory_bytes_after_request": 381112320,
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 33,
+            "prompt_ms": 3855.093,
+            "prompt_per_token_ms": 116.821,
+            "prompt_per_second": 8.560104775682454,
+            "predicted_n": 21,
+            "predicted_ms": 3777.242,
+            "predicted_per_token_ms": 188.8621,
+            "predicted_per_second": 5.294868584009179
+          }
+        }
+      ],
+      "mean": {
+        "ttft_ms": 3864.79,
+        "elapsed_ms": 7643.895,
+        "prompt_per_second": 8.563405822649367,
+        "predicted_per_second": 5.290852273749673
+      }
+    },
+    "calories": {
+      "prompt": "Extract calories as JSON only: lunch was 640 kcal.",
+      "expected": {
+        "calories": 640
+      },
+      "samples": [
+        {
+          "model": "/opt/workout-ai/Qwen3-0.6B-Q8_0.gguf",
+          "runtime": "b13359-123d31f78",
+          "response": "```json\n{\n  \"calories\": 640\n}\n```",
+          "fields_match": true,
+          "ttft_ms": 3037.48,
+          "elapsed_ms": 6028.3,
+          "service_memory_bytes_after_request": 386859008,
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 26,
+            "prompt_ms": 3022.23,
+            "prompt_per_token_ms": 116.23961538461539,
+            "prompt_per_second": 8.602919036605421,
+            "predicted_n": 17,
+            "predicted_ms": 2988.156,
+            "predicted_per_token_ms": 186.75975,
+            "predicted_per_second": 5.354472791915817
+          }
+        },
+        {
+          "model": "/opt/workout-ai/Qwen3-0.6B-Q8_0.gguf",
+          "runtime": "b13359-123d31f78",
+          "response": "```json\n{\n  \"calories\": 640\n}\n```",
+          "fields_match": true,
+          "ttft_ms": 3025.75,
+          "elapsed_ms": 6017.98,
+          "service_memory_bytes_after_request": 386854912,
+          "timings": {
+            "cache_n": 0,
+            "prompt_n": 26,
+            "prompt_ms": 3021.537,
+            "prompt_per_token_ms": 116.21296153846153,
+            "prompt_per_second": 8.604892145950885,
+            "predicted_n": 17,
+            "predicted_ms": 2991.657,
+            "predicted_per_token_ms": 186.9785625,
+            "predicted_per_second": 5.348206696155341
+          }
+        }
+      ],
+      "mean": {
+        "ttft_ms": 3031.615,
+        "elapsed_ms": 6023.139999999999,
+        "prompt_per_second": 8.603905591278153,
+        "predicted_per_second": 5.351339744035579
+      }
+    }
+  }
+}
