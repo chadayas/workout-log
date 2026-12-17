@@ -11,6 +11,11 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+if __package__:
+    from .chat_history import History
+else:
+    from chat_history import History
+
 API = 'http://127.0.0.1:5000/api/'
 QWEN = 'http://127.0.0.1:8181/v1/chat/completions'
 HELP = '''Send one entry at a time, e.g. “bench press 225 for 10” or “I ate two eggs”. Review before saving.
@@ -20,7 +25,10 @@ HELP = '''Send one entry at a time, e.g. “bench press 225 for 10” or “I at
 /food chicken bowl 720 52 78 21 (kcal, protein, carbs, fat in g)
 /calories 2100 — set daily total, not a meal
 /today — dashboard and workouts
-/cancel — discard preview'''
+/correct /lift bench press 215 10 3 — replace a preview before saving
+/cancel — reject preview
+/history — retention and example count
+/delete_history — erase private chat history, not workouts'''
 ERRORS = (OSError, HTTPException, RuntimeError, ValueError, KeyError, TypeError, IndexError)
 
 
@@ -45,21 +53,30 @@ def api(path, data=None):
     return result
 
 
-def interpret(text):
+def interpret(text, trace):
     prompt = '''Return JSON for ONE entry. Use one of these forms:
 {"kind":"weight","lb":201.4}
 {"kind":"lift","name":"bench press","lb":225,"reps":10,"sets":1}
 {"kind":"food","name":"two eggs","kcal":144,"protein":13,"carbs":1,"fat":10}
 {"kind":"calories","kcal":2100} only for a daily total.
 Estimate food macros in grams. Default sets to 1. Never invent weights or reps. If unclear return {"kind":"unknown"}.'''
-    result = request(QWEN, {
-        'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}],
-        'temperature': 0, 'max_tokens': 128, 'response_format': {'type': 'json_object'},
-    }, timeout=150)
-    return json.loads(result['choices'][0]['message']['content'])
+    trace['source'] = 'qwen'
+    start = time.monotonic()
+    try:
+        result = request(QWEN, {
+            'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}],
+            'temperature': 0, 'max_tokens': 128, 'response_format': {'type': 'json_object'},
+        }, timeout=150)
+    finally:
+        trace['model_ms'] = round((time.monotonic() - start) * 1000)
+    usage = result.get('usage', {})
+    trace.update(model=result.get('model'), output=result['choices'][0]['message']['content'],
+                 prompt=usage.get('prompt_tokens'), completion=usage.get('completion_tokens'))
+    return json.loads(trace['output'])
 
 
-def parse(text):
+def parse(text, trace):
+    trace['source'] = 'parser'
     weight = re.fullmatch(r'(?:/weight|weight|i weighed|weighed)\s+(\d+(?:\.\d+)?)\s*(kg|lbs?)?(?: this morning)?', text, re.I)
     if weight:
         lb = float(weight[1])
@@ -77,7 +94,7 @@ def parse(text):
         return dict(kind='calories', kcal=text[10:])
     if text.startswith('/') or len(text) > 500:
         raise ValueError
-    return interpret(text)
+    return interpret(text, trace)
 
 
 def entry(values):
@@ -131,38 +148,113 @@ def private_sender(message):
     return None
 
 
+def training_target(path, data):
+    # Match the model's JSON schema, not the API payload or its calendar date.
+    if path == 'daily/weight':
+        return dict(kind='weight', lb=data['body_weight_lbs'])
+    if path == 'daily/calories':
+        return dict(kind='calories', kcal=data['calories'])
+    if path == 'exercises':
+        return dict(kind='lift', name=data['exercise_name'], lb=data['weight_lbs'],
+                    reps=data['reps'], sets=data['sets'])
+    return dict(kind='food', name=data['food_name'], kcal=data['calories'],
+                protein=data['protein_g'], carbs=data['carbs_g'], fat=data['fat_g'])
+
+
 class Bot:
-    def __init__(self, owner, zone):
+    def __init__(self, owner, zone, history):
+        self.history = history
+        self.correction_id = None
+        self.delete_action = None
         self.owner = owner
         self.zone = ZoneInfo(zone)
         self.pending = self.last_lift = None
+
+    def prune(self):
+        self.history.prune()
+        if self.correction_id and not self.history.db.execute(
+            'SELECT 1 FROM messages WHERE id=?', (self.correction_id,)
+        ).fetchone():
+            self.discard('expired')
+        if self.last_lift and self.last_lift['date'] != datetime.now(self.zone).date().isoformat():
+            self.last_lift = None
 
     def handle(self, message):
         if private_sender(message) != self.owner:
             return None
         text = message.get('text', '').strip()
         cmd = text.lower()
+        if not text or cmd.startswith('/start '):
+            return HELP
+        if cmd == '/delete_history':
+            self.delete_action = f"/erase_{message['message_id']}"
+            return f'Erase all local chat history and training examples? Tap {self.delete_action} to confirm. Workouts and Telegram messages are not deleted.'
+        erase = cmd == self.delete_action
+        self.delete_action = None
+        if erase:
+            self.history.clear()
+            self.pending = self.last_lift = self.correction_id = None
+            return 'Local history and training examples erased. Workouts unchanged.'
+        if cmd.startswith('/erase_'):
+            return 'Confirmation expired. Use /delete_history.'
+        if cmd == '/history':
+            count = self.history.db.execute('SELECT COUNT(*) FROM training_examples').fetchone()[0]
+            return f'Private server history: {self.history.days} days. {count} confirmed training examples. /delete_history to erase.'
+        start = time.monotonic()
+        row = self.history.start(message)
+        trace = {}
+        try:
+            reply = self.respond(message, text, cmd, row, trace)
+        except ERRORS as exc:
+            print('Request failed:', type(exc).__name__, flush=True)
+            trace['outcome'] = 'failed'
+            reply = 'Request failed. Check /today before retrying. For direct commands see /help.'
+        self.history.finish(row, trace, reply, round((time.monotonic() - start) * 1000))
+        return reply
+
+    def discard(self, outcome):
+        if self.pending:
+            self.history.resolve(self.pending[4], outcome)
+        self.pending = self.correction_id = None
+
+    def respond(self, message, text, cmd, row, trace):
         day = datetime.fromtimestamp(message['date'], self.zone).date().isoformat()
         if cmd in ('/start', '/help', ''):
             return HELP
         if cmd in ('/today', 'today', 'how many calories do i have left?'):
             return summary(day)
         if cmd == '/cancel':
-            self.pending = None
+            self.discard('rejected')
             return 'Preview discarded.'
         if cmd.startswith('/save'):
             if not self.pending or cmd != self.pending[0]:
                 return 'No matching preview. Send the entry again.'
-            _, path, data, label = self.pending
-            self.pending = None
-            if path == 'daily/calories' and api('daily?date=' + data['date'])['food_entry_count']:
-                return 'Not saved: food entries already determine this day’s total.'
-            api(path, data)
+            _, path, data, label, preview, original = self.pending
+            self.pending = self.correction_id = None
+            try:
+                if path == 'daily/calories' and api('daily?date=' + data['date'])['food_entry_count']:
+                    self.history.resolve(preview, 'blocked')
+                    return 'Not saved: food entries already determine this day’s total.'
+                api(path, data)
+            except ERRORS:
+                self.history.resolve(preview, 'unconfirmed')
+                raise
+            self.history.resolve(preview, 'accepted', original, data, training_target(path, data))
             if path == 'exercises':
                 self.last_lift = data
             return f"Saved {data['date']}: {label}"
 
-        self.pending = None
+        original = None
+        if cmd.startswith('/correct '):
+            original = self.correction_id
+            if not original:
+                return 'Send an entry first. Corrections apply before saving only.'
+            text = text.split(maxsplit=1)[1]
+            trace['original'] = original
+            self.discard('rejected')
+            self.correction_id = original
+        else:
+            self.discard('superseded')
         if cmd in ('/again', 'another set', 'same again'):
             if not self.last_lift or self.last_lift['date'] != day:
                 return 'Send a lift first today.'
@@ -170,9 +262,12 @@ class Bot:
             label = f"{data['exercise_name']}: 1 × {data['weight_lbs']:g} lb × {data['reps']} reps"
         else:
             try:
-                path, data, label = entry(parse(text))
+                path, data, label = entry(parse(text, trace))
             except (ValueError, KeyError, TypeError):
-                return 'Could not parse one entry. Nothing saved.\n' + HELP
+                trace['outcome'] = 'invalid'
+                if not original:
+                    self.correction_id = row
+                return 'Could not parse one entry. Nothing saved. Use /correct followed by a command.\n' + HELP
             if path == 'foods':
                 if not text.startswith('/food '):
                     label += ' (estimated)'
@@ -180,16 +275,21 @@ class Bot:
                 if not daily['food_entry_count'] and daily['calories'] is not None:
                     label += f"\nFood totals will replace the displayed {daily['calories']} kcal manual total."
         action = f"/save_{message['message_id']}"
-        self.pending = action, path, dict(data, date=day), label
-        return f'{day}: {label}\nTap {action} to save or /cancel.'
+        self.correction_id = original or row
+        trace.update(outcome='pending', preview=json.dumps(data))
+        self.pending = action, path, dict(data, date=day), label, row, original
+        return f'{day}: {label}\nTap {action} to save, /cancel or send /correct followed by the replacement.'
 
 
 def run():
     token = os.environ['TELEGRAM_BOT_TOKEN']
-    bot = Bot(int(os.environ['TELEGRAM_OWNER_ID']), os.environ['WORKOUT_TIMEZONE'])
-    cursor = Path(os.environ['STATE_DIRECTORY']) / 'offset'
+    state = Path(os.environ['STATE_DIRECTORY'])
+    history = History(state / 'history.db', int(os.environ.get('WORKOUT_HISTORY_DAYS', '30')))
+    bot = Bot(int(os.environ['TELEGRAM_OWNER_ID']), os.environ['WORKOUT_TIMEZONE'], history)
+    cursor = state / 'offset'
     offset = int(cursor.read_text() if cursor.exists() else os.environ['TELEGRAM_INITIAL_OFFSET'])
     while True:
+        bot.prune()
         try:
             updates = telegram(token, 'getUpdates', offset=offset, timeout=25, allowed_updates=['message'])
         except ERRORS as exc:
@@ -202,11 +302,7 @@ def run():
             tmp = cursor.with_suffix('.tmp')
             tmp.write_text(str(offset))
             tmp.replace(cursor)
-            try:
-                reply = bot.handle(update.get('message', {}))
-            except ERRORS as exc:
-                print('Request failed:', type(exc).__name__, flush=True)
-                reply = 'Request failed. Check /today before retrying. For direct commands see /help.'
+            reply = bot.handle(update.get('message', {}))
             if reply:
                 try:
                     telegram(token, 'sendMessage', chat_id=bot.owner, text=reply)

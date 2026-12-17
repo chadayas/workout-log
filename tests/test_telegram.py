@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import threading
@@ -25,7 +26,9 @@ class TelegramTest(unittest.TestCase):
         url = patch.object(tg, 'API', f'http://127.0.0.1:{server.server_port}/api/')
         url.start()
         self.addCleanup(url.stop)
-        self.bot = tg.Bot(11, 'America/New_York')
+        self.history = tg.History(tmp.name + '/history.db', days=2)
+        self.addCleanup(self.history.db.close)
+        self.bot = tg.Bot(11, 'America/New_York', self.history)
 
     def send(self, text, mid=1, sender=11, chat='private'):
         return self.bot.handle({'text': text, 'message_id': mid, 'date': 1735693200,
@@ -56,6 +59,53 @@ class TelegramTest(unittest.TestCase):
         self.assertIn('198.42 lb', summary)
         self.assertIn('720/2600', summary)
         self.assertIn('Protein 52', summary)
+
+    def examples(self):
+        return self.history.db.execute('SELECT input, target, outcome FROM training_examples').fetchall()
+
+    def test_correction_pairs_original_with_saved_result_only(self):
+        self.send('bench 225 for 10')
+        self.send('/correct /lift incline bench 225 10 3', 2)
+        self.send('/save_1')
+        self.assertEqual(self.examples(), [])
+        self.send('/save_2')
+        [(text, target, outcome)] = self.examples()
+        self.assertEqual((text, outcome), ('bench 225 for 10', 'corrected'))
+        self.assertEqual(json.loads(target), dict(kind='lift', name='incline bench', lb=225, reps=10, sets=3))
+        self.assertIn('Incline Bench: 3 ×', self.send('/today'))
+
+    def test_rejections_failed_saves_and_expiry(self):
+        self.send('weight 170')
+        self.send('/cancel')
+        self.send('weight 171', 2)
+        with patch.object(tg, 'api', side_effect=TimeoutError):
+            self.send('/save_2')
+        self.assertEqual(self.examples(), [])
+        outcomes = dict(self.history.db.execute('SELECT text, outcome FROM messages'))
+        self.assertEqual(outcomes['weight 170'], 'rejected')
+        self.assertEqual(outcomes['weight 171'], 'unconfirmed')
+        self.send('weight 172', 3)
+        self.send('/save_3')
+        self.assertEqual(self.examples()[0][2], 'accepted')
+        self.send('weight 173', 4)
+        self.history.db.execute('UPDATE messages SET received_at=received_at-172800')
+        self.send('/help', 5)
+        self.bot.prune()
+        self.assertEqual(self.history.db.execute('SELECT text FROM messages').fetchall(), [('/help',)])
+        self.assertIn('No matching', self.send('/save_4'))
+
+    def test_private_erasure_preserves_workouts(self):
+        self.send('weight 177', sender=12)
+        self.send('/start private-pairing-code')
+        self.assertEqual(self.history.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0], 0)
+        self.send('weight 180')
+        self.send('/save_1')
+        self.send('/delete_history', 3)
+        self.send('/erase_3', sender=12)
+        self.assertEqual(len(self.examples()), 1)
+        self.send('/erase_3')
+        self.assertEqual(self.history.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0], 0)
+        self.assertIn('180 lb', self.send('/today'))
 
     def test_bad_values_and_stale_previews(self):
         self.send('/lift curls 25 12 3')
