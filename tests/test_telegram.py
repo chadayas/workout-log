@@ -51,14 +51,44 @@ class TelegramTest(unittest.TestCase):
         self.send('/calories 2000', 2)
         self.send('/save_2')
         self.assertIn('2000/2600', self.send('/today'))
-        self.assertIn('replace', self.send('/food chicken bowl 720 52 78 21', 3))
+        self.assertIn('2000 → 2720', self.send('/food chicken bowl 720 52 78 21', 3))
         self.send('/save_3')
         self.send('/calories 800', 4)
         self.assertIn('Not saved', self.send('/save_4'))
         summary = self.send('/today')
         self.assertIn('198.42 lb', summary)
-        self.assertIn('720/2600', summary)
+        self.assertIn('2720/2600', summary)
         self.assertIn('Protein 52', summary)
+
+    def test_calories_only_correction_adds_to_manual_then_food_totals(self):
+        self.send('/calories 2100')
+        self.send('/save_1')
+        self.send('fries 500 calories', 2)
+        preview = self.send('/correct /food mcdonald fries 320 cals', 3)
+        self.assertIn('2100 → 2420', preview)
+        self.assertIn('2100/2600', self.send('/today'))
+        self.send('/save_3')
+        self.assertIn('2420/2600', self.send('/today'))
+        self.assertIn('2420 → 2520', self.send('I ate an apple 100 kcal', 4))
+        self.send('/save_4')
+        self.assertIn('2520/2600', self.send('how many calories do I have left?'))
+        foods = tg.api('foods?date=2024-12-31')['entries']
+        self.assertEqual([(f['food_name'], f['calories']) for f in foods],
+                         [('Previous manual total', 2100), ('mcdonald fries', 320), ('an apple', 100)])
+        self.assertEqual(json.loads(self.examples()[0][1])['kind'], 'food')
+
+    def test_simple_food_without_existing_total(self):
+        self.assertIn('0 → 320', self.send('mcdonald fries 320 cals'))
+        self.send('/save_1')
+        self.assertIn('320/2600', self.send('/today'))
+        self.assertIn('320 → 640', self.send('/food fries 320', 2))
+
+    def test_conversational_correction_replaces_pending_preview(self):
+        self.send('fries 500 calories')
+        self.assertIn('0 → 320', self.send('Actually, fries 320 cals', 2))
+        self.assertIn('No matching', self.send('/save_1'))
+        self.send('/save_2')
+        self.assertIn('320/2600', self.send('/today'))
 
     def examples(self):
         return self.history.db.execute('SELECT input, target, outcome FROM training_examples').fetchall()

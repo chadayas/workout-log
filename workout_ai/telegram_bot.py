@@ -18,10 +18,11 @@ else:
 
 API = 'http://127.0.0.1:5000/api/'
 QWEN = 'http://127.0.0.1:8181/v1/chat/completions'
-HELP = '''Send one entry at a time, e.g. “bench press 225 for 10” or “I ate two eggs”. Review before saving.
+HELP = '''Ask a question or send an entry, e.g. “bench press 225 for 10”, “I ate two eggs” or “fries 320 cals”. Review before saving.
 /weight 201.4 (lb, or add kg)
 /lift bench press 225 10 3 (lb, reps, sets)
 /again — repeat one saved set
+/food fries 320 cals — add calories; macros optional
 /food chicken bowl 720 52 78 21 (kcal, protein, carbs, fat in g)
 /calories 2100 — set daily total, not a meal
 /today — dashboard and workouts
@@ -53,26 +54,30 @@ def api(path, data=None):
     return result
 
 
-def interpret(text, trace):
-    prompt = '''Return JSON for ONE entry. Use one of these forms:
-{"kind":"weight","lb":201.4}
-{"kind":"lift","name":"bench press","lb":225,"reps":10,"sets":1}
-{"kind":"food","name":"two eggs","kcal":144,"protein":13,"carbs":1,"fat":10}
-{"kind":"calories","kcal":2100} only for a daily total.
-Estimate food macros in grams. Default sets to 1. Never invent weights or reps. If unclear return {"kind":"unknown"}.'''
-    trace['source'] = 'qwen'
+def generate(messages, trace, structured=False):
+    trace['source'] = 'qwen' if structured else 'chat'
     start = time.monotonic()
     try:
-        result = request(QWEN, {
-            'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}],
-            'temperature': 0, 'max_tokens': 128, 'response_format': {'type': 'json_object'},
-        }, timeout=150)
+        payload = {'messages': messages, 'temperature': 0, 'max_tokens': 128}
+        if structured:
+            payload['response_format'] = {'type': 'json_object'}
+        result = request(QWEN, payload, timeout=150)
     finally:
         trace['model_ms'] = round((time.monotonic() - start) * 1000)
     usage = result.get('usage', {})
     trace.update(model=result.get('model'), output=result['choices'][0]['message']['content'],
                  prompt=usage.get('prompt_tokens'), completion=usage.get('completion_tokens'))
-    return json.loads(trace['output'])
+    return trace['output']
+
+
+def interpret(text, trace):
+    prompt = '''Return JSON for ONE entry. Use one of these forms:
+{"kind":"weight","lb":201.4}
+{"kind":"lift","name":"bench press","lb":225,"reps":10,"sets":1}
+{"kind":"food","name":"two eggs","kcal":144,"protein":13,"carbs":1,"fat":10}
+Estimate food macros in grams. Default sets to 1. Never invent weights or reps. If unclear return {"kind":"unknown"}.'''
+    messages = [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': text}]
+    return json.loads(generate(messages, trace, structured=True))
 
 
 def parse(text, trace):
@@ -87,14 +92,27 @@ def parse(text, trace):
     if text.startswith('/lift '):
         name, lb, reps, sets = text[6:].rsplit(None, 3)
         return dict(kind='lift', name=name, lb=lb, reps=reps, sets=sets)
+    total = re.fullmatch(r'(?:/calories|(?:set )?(?:my )?(?:daily total|total calories)(?: to| is)?)\s+(\d+)(?:\s*(?:cals?|kcal|calories))?', text, re.I)
+    if total:
+        return dict(kind='calories', kcal=total[1])
+    food = text.removeprefix('/food ').strip()
     if text.startswith('/food '):
-        name, kcal, protein, carbs, fat = text[6:].rsplit(None, 4)
-        return dict(kind='food', name=name, kcal=kcal, protein=protein, carbs=carbs, fat=fat)
-    if text.startswith('/calories '):
-        return dict(kind='calories', kcal=text[10:])
+        parts = food.rsplit(None, 4)
+        if len(parts) == 5 and parts[1].isdigit() and not re.fullmatch(r'cals?|kcals?|calories', parts[-1], re.I):
+            name, kcal, protein, carbs, fat = parts
+            return dict(kind='food', name=name, kcal=kcal, protein=protein, carbs=carbs, fat=fat)
+    if not text.startswith('/') or text.startswith('/food '):
+        meal = re.fullmatch(r'(?:(.*?)\s+)?(\d+)\s*(cals?|kcals?|calories)?[.!]?', food, re.I)
+        if meal and (meal[3] or text.startswith('/food ')):
+            name = re.sub(r'^(?:i ate|i had|add|log)\s+', '', meal[1] or '', flags=re.I)
+            trace['calories_only'] = True
+            return dict(kind='food', name=name or 'Calories', kcal=meal[2], protein=0, carbs=0, fat=0)
     if text.startswith('/') or len(text) > 500:
         raise ValueError
-    return interpret(text, trace)
+    values = interpret(text, trace)
+    if values['kind'] not in ('food', 'lift', 'weight'):
+        raise ValueError
+    return values
 
 
 def entry(values):
@@ -122,7 +140,7 @@ def entry(values):
     if kind == 'food':
         kcal = number('kcal', integer=True)
         p, c, f = (number(key) for key in ('protein', 'carbs', 'fat'))
-        data = dict(food_name=name, calories=kcal, protein_g=p, carbs_g=c, fat_g=f)
+        data = dict(food_name=name, calories=kcal, protein_g=p, carbs_g=c, fat_g=f, add_to_total=True)
         return 'foods', data, f'{name}: {kcal} kcal, protein {p:g}g, carbs {c:g}g, fat {f:g}g'
     raise ValueError
 
@@ -217,12 +235,36 @@ class Bot:
             self.history.resolve(self.pending[4], outcome)
         self.pending = self.correction_id = None
 
+    def chat(self, text, day, trace):
+        messages = [{'role': 'system', 'content': (
+            'You are a fitness assistant. Answer briefly. You cannot save or change entries in chat. '
+            'Do not claim anything was saved. Current dashboard:\n' + summary(day)[:600])}]
+        turns = self.history.db.execute(
+            "SELECT text, reply FROM messages WHERE source='chat' AND outcome='handled' "
+            "AND received_at >= ? ORDER BY id DESC LIMIT 3", (int(time.time()) - 1800,)
+        ).fetchall()
+        for question, answer in reversed(turns):
+            messages.extend([{'role': 'user', 'content': question[:250]},
+                             {'role': 'assistant', 'content': answer[:400]}])
+        messages.append({'role': 'user', 'content': text})
+        return generate(messages, trace).strip() + '\n\nChat only — nothing saved.'
+
     def respond(self, message, text, cmd, row, trace):
         day = datetime.fromtimestamp(message['date'], self.zone).date().isoformat()
         if cmd in ('/start', '/help', ''):
             return HELP
         if cmd in ('/today', 'today', 'how many calories do i have left?'):
             return summary(day)
+        if self.correction_id and re.match(r'^(?:actually|correction|i meant)[,: ]+', cmd):
+            replacement = re.sub(r'^(?:actually|correction|i meant)[,: ]+', '', text, flags=re.I)
+            text = '/correct ' + replacement
+            cmd = text.lower()
+        if not cmd.startswith('/') and cmd not in ('another set', 'same again') and len(text) <= 500:
+            question = '?' in text or re.match(r'^(what|why|how|is|are|can|could|should|do|does|tell|explain|recommend)\b', cmd)
+            if question and re.search(r'calories (?:do i have |are )?(?:left|remaining)|how many calories (?:have i|did i)', cmd):
+                return summary(day)
+            if question or not re.search(r'\d|\b(ate|had|weighed|log|add|breakfast|lunch|dinner|snack|drank|did|sets?|reps?)\b', cmd):
+                return self.chat(text, day, trace)
         if cmd == '/cancel':
             self.discard('rejected')
             return 'Preview discarded.'
@@ -269,11 +311,12 @@ class Bot:
                     self.correction_id = row
                 return 'Could not parse one entry. Nothing saved. Use /correct followed by a command.\n' + HELP
             if path == 'foods':
-                if not text.startswith('/food '):
+                if trace.get('calories_only'):
+                    label = f"{data['food_name']}: {data['calories']} kcal (macros not provided)"
+                elif trace['source'] == 'qwen':
                     label += ' (estimated)'
-                daily = api('daily?date=' + day)
-                if not daily['food_entry_count'] and daily['calories'] is not None:
-                    label += f"\nFood totals will replace the displayed {daily['calories']} kcal manual total."
+                current = api('daily?date=' + day)['calories'] or 0
+                label = f"Add {label}\nDaily total: {current} → {current + data['calories']} kcal"
         action = f"/save_{message['message_id']}"
         self.correction_id = original or row
         trace.update(outcome='pending', preview=json.dumps(data))

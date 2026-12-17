@@ -322,6 +322,7 @@ def openapi_schema():
                     "properties": {
                         "date": {"type": "string", "format": "date"},
                         "food_name": {"type": "string"},
+                        "add_to_total": {"type": "boolean", "description": "Carry a manual total into the first food log."},
                         "calories": {"type": "integer", "minimum": 0},
                         "protein_g": {"type": "number", "minimum": 0},
                         "carbs_g": {"type": "number", "minimum": 0},
@@ -526,6 +527,18 @@ def add_food():
         return jsonify({"error": "nutrition values cannot be negative"}), 400
 
     db = get_db()
+    if data.get("add_to_total") is True:
+        # First additive meal converts the manual total into an item in the same
+        # transaction. Dashboard and weekly totals both sum the food ledger.
+        carried = db.execute(
+            """INSERT INTO food_entries (date, food_name, calories, protein_g, carbs_g, fat_g)
+               SELECT date, 'Previous manual total', calories, 0, 0, 0
+               FROM daily_log WHERE date=? AND calories > 0
+               AND NOT EXISTS (SELECT 1 FROM food_entries WHERE date=?)""",
+            (data["date"], data["date"]),
+        )
+        if carried.rowcount:
+            db.execute("UPDATE daily_log SET calories=NULL WHERE date=?", (data["date"],))
     cursor = db.execute(
         """INSERT INTO food_entries
            (date, food_name, calories, protein_g, carbs_g, fat_g)
