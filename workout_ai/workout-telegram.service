@@ -1,0 +1,23 @@
+[Unit]
+Description=Private Telegram workout logger
+After=network-online.target workout-log.service workout-ai.service
+Wants=network-online.target workout-log.service workout-ai.service
+ConditionPathExists=/etc/workout-telegram.env
+
+[Service]
+DynamicUser=yes
+StateDirectory=workout-telegram
+StateDirectoryMode=0700
+EnvironmentFile=/etc/workout-log.env
+EnvironmentFile=/etc/workout-telegram.env
+ExecStart=/usr/bin/env python3 -B /opt/workout-ai/telegram_bot.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
