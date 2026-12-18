@@ -39,7 +39,9 @@ class TelegramTest(unittest.TestCase):
                 content = json.dumps(self.predictions.pop(0))
             else:
                 content = 'See the recorded totals.'
-            return {'choices': [{'message': {'content': content}}]}
+            return {'choices': [{'message': {'content': content}}],
+                    'timings': dict(cache_n=80, prompt_n=20, prompt_ms=2000,
+                                    predicted_n=30, predicted_ms=6000)}
 
         model = patch.object(tg, 'request', transport)
         model.start()
@@ -160,6 +162,24 @@ class TelegramTest(unittest.TestCase):
         self.send('/erase_3')
         self.assertEqual(self.history.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0], 0)
         self.assertIn('180 lb', self.send('/today'))
+
+    def test_food_measurements_scope_and_erasure(self):
+        self.assertIsNone(self.send('/stats', sender=12))
+        self.send('/weight 170', 10)
+        self.send('/save_10', 11)
+        self.assertIn('No food previews', self.send('/stats'))
+        self.predictions.append(dict(kind='food', name='apple', quantity=1, kcal=100))
+        self.send('apple 100 calories', 12)
+        self.send('/save_12', 13)
+        stats = self.send('/stats', 14)
+        self.assertIn('Prompt cache: 80/100', stats)
+        self.assertIn('Prompt: 10.0 tok/s; generation: 5.0 tok/s', stats)
+        self.assertRegex(stats, r'Workout API write: .* \(n=1\)')
+        self.assertRegex(stats, r'Workout API read: .* \(n=3\)')
+        self.assertIn('No food previews', self.history.food_stats(0, 1))
+        self.send('/delete_history', 15)
+        self.send('/erase_15', 16)
+        self.assertEqual(self.history.db.execute('SELECT COUNT(*) FROM call_metrics').fetchone()[0], 0)
 
     def test_quantity_overrides_incorrect_model_math(self):
         self.predictions.append(dict(kind='food', name='sausage burritos', quantity=1, kcal=310))

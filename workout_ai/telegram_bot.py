@@ -5,7 +5,8 @@ import json
 import os
 import re
 import time
-from datetime import datetime
+from contextvars import ContextVar
+from datetime import datetime, timedelta
 from http.client import HTTPException
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -18,6 +19,7 @@ else:
     import tools
     from chat_history import History
 
+active_calls = ContextVar('active_calls', default=None)
 API = 'http://127.0.0.1:5000/api/'
 QWEN = 'http://127.0.0.1:8181/v1/chat/completions'
 HELP = '''Ask a question or send an entry, e.g. “bench press 225 for 10”, “I ate two eggs” or “fries 320 cals”. Review before saving.
@@ -34,6 +36,7 @@ HELP = '''Ask a question or send an entry, e.g. “bench press 225 for 10”, �
 /correct /lift bench press 215 10 3 — replace a preview before saving
 /cancel — reject preview
 /history — retention and example count
+/stats — today's food latency and cache measurements
 /delete_history — erase private chat history, not workouts'''
 ERRORS = (OSError, HTTPException, RuntimeError, ValueError, KeyError, TypeError, IndexError)
 
@@ -53,22 +56,35 @@ def telegram(token, method, **data):
 
 
 def api(path, data=None):
-    result = request(API + path, data, {'X-API-Key': os.environ['WORKOUT_LOG_API_TOKEN']})
-    if data is not None and result.get('ok') is not True:
-        raise RuntimeError('Unconfirmed workout write')
-    return result
+    started = time.perf_counter()
+    success = False
+    try:
+        result = request(API + path, data, {'X-API-Key': os.environ['WORKOUT_LOG_API_TOKEN']})
+        if data is not None and result.get('ok') is not True:
+            raise RuntimeError('Unconfirmed workout write')
+        success = True
+        return result
+    finally:
+        calls = active_calls.get()
+        if calls is not None:
+            calls.append(('Workout API write' if data is not None else 'Workout API read',
+                          (time.perf_counter() - started) * 1000, success))
 
 
 def generate(messages, trace, schema=None):
     trace.setdefault('source', 'qwen' if schema else 'chat')
     start = time.monotonic()
+    result = None
     try:
         payload = {'messages': messages, 'temperature': 0, 'max_tokens': 128}
         if schema:
             payload['json_schema'] = schema
         result = request(QWEN, payload, timeout=150)
     finally:
-        trace['model_ms'] = trace.get('model_ms', 0) + round((time.monotonic() - start) * 1000)
+        elapsed = (time.monotonic() - start) * 1000
+        trace['model_ms'] = trace.get('model_ms', 0) + round(elapsed)
+        trace.setdefault('calls', []).append(('Qwen', elapsed, result is not None,
+                                             result.get('timings') if result else None))
     usage = result.get('usage', {})
     output = result['choices'][0]['message']['content']
     trace.setdefault('output', output)
@@ -278,6 +294,7 @@ class Bot:
             self.last_lift = None
 
     def handle(self, message):
+        self.reply_row = None
         if private_sender(message) != self.owner:
             return None
         text = message.get('text', '').strip()
@@ -295,19 +312,26 @@ class Bot:
             return 'Local history and training examples erased. Workouts unchanged.'
         if cmd.startswith('/erase_'):
             return 'Confirmation expired. Use /delete_history.'
+        if cmd == '/stats':
+            midnight = datetime.now(self.zone).replace(hour=0, minute=0, second=0, microsecond=0)
+            return self.history.food_stats(midnight.timestamp(), (midnight + timedelta(days=1)).timestamp())
         if cmd == '/history':
             count = self.history.db.execute('SELECT COUNT(*) FROM training_examples').fetchone()[0]
             return f'Private server history: {self.history.days} days. {count} confirmed training examples. /delete_history to erase.'
         start = time.monotonic()
         row = self.history.start(message)
-        trace = {}
+        trace = {'calls': []}
+        token = active_calls.set(trace['calls'])
         try:
             reply = self.respond(message, text, cmd, row, trace)
         except ERRORS as exc:
             print('Request failed:', type(exc).__name__, flush=True)
             trace['outcome'] = 'failed'
             reply = 'Request failed. Check /today before retrying. For direct commands see /help.'
+        finally:
+            active_calls.reset(token)
         self.history.finish(row, trace, reply, round((time.monotonic() - start) * 1000))
+        self.reply_row = row
         return reply
 
     def discard(self, outcome):
@@ -443,13 +467,23 @@ def run():
             tmp = cursor.with_suffix('.tmp')
             tmp.write_text(str(offset))
             tmp.replace(cursor)
-            reply = bot.handle(update.get('message', {}))
+            message = update.get('message', {})
+            reply = bot.handle(message)
             if reply:
-                try:
-                    for start in range(0, len(reply), 4000):
+                row = bot.reply_row
+                for start in range(0, len(reply), 4000):
+                    started = time.perf_counter()
+                    success = False
+                    try:
                         telegram(token, 'sendMessage', chat_id=bot.owner, text=reply[start:start + 4000])
-                except ERRORS as exc:
-                    print('Reply failed:', type(exc).__name__, flush=True)
+                        success = True
+                    except ERRORS as exc:
+                        print('Reply failed:', type(exc).__name__, flush=True)
+                        break
+                    finally:
+                        if row:
+                            with history.db:
+                                history.record_call(row, 'Telegram send', (time.perf_counter() - started) * 1000, success)
 
 
 if __name__ == '__main__':

@@ -16,6 +16,7 @@ class History:
         self.db = sqlite3.connect(path)
         self.db.executescript('''
             PRAGMA secure_delete=ON;
+            PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 received_at INTEGER NOT NULL,
@@ -30,6 +31,13 @@ class History:
                 original_id INTEGER, confirmed_entry TEXT, target TEXT
             );
             CREATE INDEX IF NOT EXISTS messages_time ON messages(received_at);
+            CREATE TABLE IF NOT EXISTS call_metrics (
+                message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                component TEXT NOT NULL, elapsed_ms REAL NOT NULL, success INTEGER NOT NULL,
+                cached_tokens INTEGER, evaluated_tokens INTEGER, prompt_ms REAL,
+                generated_tokens INTEGER, generation_ms REAL
+            );
+            CREATE INDEX IF NOT EXISTS metrics_message ON call_metrics(message_id);
             CREATE VIEW IF NOT EXISTS training_examples AS
                 SELECT id, text AS input, target, outcome FROM messages
                 WHERE outcome IN ('accepted', 'corrected') AND target IS NOT NULL
@@ -67,6 +75,45 @@ class History:
                     'preview': trace.get('preview'), 'outcome': trace.get('outcome', 'handled'),
                     'original': trace.get('original'),
                 })
+
+            for call in trace.get('calls', ()):
+                self.record_call(row, *call)
+
+    def record_call(self, row, component, elapsed, success, timings=None):
+        timing = timings or {}
+        self.db.execute('''INSERT INTO call_metrics VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        (row, component, elapsed, success, timing.get('cache_n'),
+                         timing.get('prompt_n'), timing.get('prompt_ms'),
+                         timing.get('predicted_n'), timing.get('predicted_ms')))
+
+    def food_stats(self, start, end):
+        food = '''WITH food AS (SELECT id, telegram_id, latency_ms, model_ms FROM messages
+                  WHERE received_at>=? AND received_at<? AND json_extract(preview, '$.food_name') IS NOT NULL) '''
+        count, latency, models, model_ms = self.db.execute(
+            food + 'SELECT COUNT(*), AVG(latency_ms), COUNT(model_ms), AVG(model_ms) FROM food',
+            (start, end)).fetchone()
+        if not count:
+            return 'No food previews recorded today.'
+        lines = [f'Food previews today: {count} (including corrections)',
+                 f'Average preview: {latency/1000:.2f}s']
+        if models:
+            lines.append(f'Qwen: {model_ms/1000:.2f}s average across {models} previews')
+        metrics = self.db.execute(food + '''
+            SELECT component, COUNT(*), AVG(elapsed_ms), SUM(cached_tokens), SUM(evaluated_tokens),
+                   SUM(prompt_ms), SUM(generated_tokens), SUM(generation_ms)
+            FROM call_metrics WHERE success AND message_id IN (
+                SELECT id FROM food UNION SELECT messages.id FROM messages
+                JOIN food ON messages.text='/save_' || food.telegram_id
+            ) GROUP BY component''', (start, end))
+        for component, count, ms, cached, evaluated, prompt, generated, generation in metrics:
+            if component == 'Qwen':
+                if cached is not None and evaluated is not None and cached + evaluated:
+                    lines.append(f'Prompt cache: {cached}/{cached+evaluated} tokens reused')
+                if prompt and generation:
+                    lines.append(f'Prompt: {evaluated*1000/prompt:.1f} tok/s; generation: {generated*1000/generation:.1f} tok/s')
+            else:
+                lines.append(f'{component}: {ms:.1f} ms/call (n={count})')
+        return '\n'.join(lines)
 
     def resolve(self, row, outcome, original=None, data=None, target=None):
         with self.db:
