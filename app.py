@@ -549,6 +549,31 @@ def add_food():
     return jsonify({"ok": True, "id": cursor.lastrowid}), 201
 
 
+@app.post("/api/foods/<int:food_id>/adjust")
+def adjust_food(food_id):
+    """Only change the specific version of the meal the user reviewed."""
+    data = request.get_json()
+    if (not isinstance(data, dict) or not isinstance(data.get("date"), str)
+            or not isinstance(data.get("food_name"), str)
+            or type(data.get("previous_calories")) is not int):
+        return jsonify(error="Meal snapshot required"), 400
+    params = (food_id, data["date"], data["food_name"], data["previous_calories"])
+    match = " WHERE id=? AND date=? AND food_name=? AND calories=?"
+    db = get_db()
+    if data.get("action") == "delete":
+        cursor = db.execute("DELETE FROM food_entries" + match, params)
+    elif (data.get("action") == "update" and type(data.get("calories")) is int
+          and 0 <= data["calories"] <= 100000):
+        cursor = db.execute("UPDATE food_entries SET calories=?" + match, (data["calories"], *params))
+    else:
+        return jsonify(error="Invalid meal adjustment"), 400
+    if cursor.rowcount != 1:
+        db.rollback()
+        return jsonify(error="Meal changed or removed"), 409
+    db.commit()
+    return jsonify(ok=True)
+
+
 @app.route("/api/foods/<int:food_id>", methods=["DELETE"])
 def delete_food(food_id):
     db = get_db()
@@ -644,6 +669,27 @@ def save_calorie_target():
     return jsonify({"ok": True})
 
 
+
+
+@app.get("/api/history/<kind>")
+def log_history(kind):
+    try:
+        end = date.fromisoformat(request.args.get("end", ""))
+        days = int(request.args.get("days", "7"))
+        if not 1 <= days <= 90:
+            raise ValueError
+        start = end - timedelta(days=days - 1)
+    except (ValueError, OverflowError):
+        return jsonify(error="Specify an end date and 1–90 days"), 400
+    if kind == "weight":
+        sql = """SELECT date, body_weight_lbs FROM daily_log
+                 WHERE body_weight_lbs IS NOT NULL AND date BETWEEN ? AND ? ORDER BY date DESC"""
+    elif kind == "workouts":
+        sql = """SELECT date, exercise_name, weight_lbs, reps, sets FROM exercises
+                 WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC"""
+    else:
+        return jsonify(error="Unknown history type"), 404
+    return jsonify([dict(r) for r in get_db().execute(sql, (start.isoformat(), end.isoformat()))])
 
 
 # ---- Weight Rolling Average API ----

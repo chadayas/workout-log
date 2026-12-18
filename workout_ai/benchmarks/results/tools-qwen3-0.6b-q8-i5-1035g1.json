@@ -1,0 +1,147 @@
+{
+  "machine": "x86_64",
+  "quantization": "Q8_0",
+  "runtime": "b13359-123d31f78",
+  "passed": 11,
+  "cases": [
+    {
+      "input": "ate 2 310 cal sausage burritos",
+      "expected": "food",
+      "prediction": {
+        "kind": "food",
+        "name": "sausage burritos",
+        "quantity": 2,
+        "kcal": 310
+      },
+      "initial_ms": 1201,
+      "preview": "2026-12-18: Add 2 × sausage burritos at 310 kcal each: 620 kcal (macros not provided)\nDaily total: 0 → 620 kcal",
+      "save_ms": 12,
+      "reply": "Saved 2026-12-18: Add 2 × sausage burritos at 310 kcal each: 620 kcal (macros not provided)\n2026-12-18: 620/2600 kcal (1980 remaining)",
+      "passed": true,
+      "raw_arguments_correct": true
+    },
+    {
+      "input": "I ate fries 320 calories how much left?",
+      "expected": "food",
+      "prediction": {
+        "kind": "food",
+        "name": "fries",
+        "quantity": 320,
+        "kcal": 320
+      },
+      "initial_ms": 1168,
+      "preview": "2026-12-18: Add fries: 320 kcal (macros not provided)\nDaily total: 620 → 940 kcal",
+      "save_ms": 1144,
+      "reply": "Saved 2026-12-18: Add fries: 320 kcal (macros not provided)\n2026-12-18: 940/2600 kcal (1660 remaining)",
+      "passed": true
+    },
+    {
+      "input": "change fries to 400 calories",
+      "expected": "update_food",
+      "prediction": {
+        "kind": "update_food",
+        "name": "fries",
+        "kcal": 400
+      },
+      "initial_ms": 1121,
+      "preview": "2026-12-18: Change #2 fries (320 kcal) to 400 kcal (macros unchanged)",
+      "save_ms": 11,
+      "reply": "Saved 2026-12-18: Change #2 fries (320 kcal) to 400 kcal (macros unchanged)\n2026-12-18: 1020/2600 kcal (1580 remaining)",
+      "passed": true
+    },
+    {
+      "input": "delete fries",
+      "expected": "delete_food",
+      "prediction": {
+        "kind": "delete_food",
+        "name": "fries"
+      },
+      "initial_ms": 1048,
+      "preview": "2026-12-18: Delete #2 fries (400 kcal)",
+      "save_ms": 11,
+      "reply": "Saved 2026-12-18: Delete #2 fries (400 kcal)\n2026-12-18: 620/2600 kcal (1980 remaining)",
+      "passed": true
+    },
+    {
+      "input": "bench 225 for 10",
+      "expected": "lift",
+      "prediction": {
+        "kind": "lift",
+        "name": "bench",
+        "lb": 225,
+        "reps": 10,
+        "sets": 1
+      },
+      "initial_ms": 1381,
+      "preview": "2026-12-18: bench: 1 × 225 lb × 10 reps",
+      "save_ms": 7,
+      "reply": "Saved 2026-12-18: bench: 1 × 225 lb × 10 reps",
+      "passed": true
+    },
+    {
+      "input": "I weighed 180 today",
+      "expected": "weight",
+      "prediction": {
+        "kind": "weight",
+        "lb": 180
+      },
+      "initial_ms": 700,
+      "preview": "2026-12-18: Set weight to 180 lb",
+      "save_ms": 8,
+      "reply": "Saved 2026-12-18: Set weight to 180 lb",
+      "passed": true
+    },
+    {
+      "input": "show my last 7 days of workouts",
+      "expected": "workout_history",
+      "prediction": {
+        "kind": "workout_history",
+        "days": 7
+      },
+      "initial_ms": 2170,
+      "reply": "last 7 days of workouts through 2026-12-18: 2026-12-18: Bench 1 × 225 lb × 10",
+      "passed": true
+    },
+    {
+      "input": "weight history past 7 days",
+      "expected": "weight_history",
+      "prediction": {
+        "kind": "weight_history",
+        "days": 7
+      },
+      "initial_ms": 1605,
+      "reply": "Weight, last 7 days through 2026-12-18:\n2026-12-18: 180 lb",
+      "passed": true
+    },
+    {
+      "input": "what is my calorie target?",
+      "expected": "calorie_target",
+      "prediction": {
+        "kind": "calorie_target"
+      },
+      "initial_ms": 1027,
+      "reply": "My calorie target is 2600 kcal.",
+      "passed": true
+    },
+    {
+      "input": "how many calories do I have left?",
+      "expected": "dashboard",
+      "prediction": {
+        "kind": "dashboard"
+      },
+      "initial_ms": 1171,
+      "reply": "2026-12-18: 620/2600 kcal (1980 remaining)\nProtein 0.0g, carbs 0.0g, fat 0.0g\nWeight: 180 lb\nBench: 1 × 225 lb × 10",
+      "passed": true
+    },
+    {
+      "input": "What is a squat?",
+      "expected": "chat",
+      "prediction": {
+        "kind": "chat"
+      },
+      "initial_ms": 2060,
+      "reply": "A squat is a bodyweight exercise where the user lifts their own body weight against the ground, typically using their legs to push against the ground and then lower their body back to the ground.\n\nChat only — nothing saved.",
+      "passed": true
+    }
+  ]
+}

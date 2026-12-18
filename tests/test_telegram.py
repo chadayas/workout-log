@@ -29,12 +29,28 @@ class TelegramTest(unittest.TestCase):
         self.history = tg.History(tmp.name + '/history.db', days=2)
         self.addCleanup(self.history.db.close)
         self.bot = tg.Bot(11, 'America/New_York', self.history)
+        self.predictions = []
+        client = tg.request
+
+        def transport(url, data=None, headers=None, timeout=45):
+            if url != tg.QWEN:
+                return client(url, data, headers, timeout)
+            if 'json_schema' in data:
+                content = json.dumps(self.predictions.pop(0))
+            else:
+                content = 'See the recorded totals.'
+            return {'choices': [{'message': {'content': content}}]}
+
+        model = patch.object(tg, 'request', transport)
+        model.start()
+        self.addCleanup(model.stop)
 
     def send(self, text, mid=1, sender=11, chat='private'):
         return self.bot.handle({'text': text, 'message_id': mid, 'date': 1735693200,
                                 'from': {'id': sender}, 'chat': {'id': sender, 'type': chat}})
 
     def test_owner_confirmation_and_repeat(self):
+        self.predictions.append(dict(kind='lift', name='bench press', lb=225, reps=10, sets=1))
         self.assertIn('2024-12-31', self.send('bench press 225 for 10'))
         self.assertIsNone(self.send('/save_1', sender=12))
         self.assertIsNone(self.send('/save_1', chat='group'))
@@ -61,6 +77,9 @@ class TelegramTest(unittest.TestCase):
         self.assertIn('Protein 52', summary)
 
     def test_calories_only_correction_adds_to_manual_then_food_totals(self):
+        self.predictions.extend([dict(kind='food', name='fries', quantity=1, kcal=500),
+                                 dict(kind='food', name='an apple', quantity=1, kcal=100),
+                                 dict(kind='dashboard')])
         self.send('/calories 2100')
         self.send('/save_1')
         self.send('fries 500 calories', 2)
@@ -78,12 +97,14 @@ class TelegramTest(unittest.TestCase):
         self.assertEqual(json.loads(self.examples()[0][1])['kind'], 'food')
 
     def test_simple_food_without_existing_total(self):
+        self.predictions.append(dict(kind='food', name='mcdonald fries', quantity=1, kcal=320))
         self.assertIn('0 → 320', self.send('mcdonald fries 320 cals'))
         self.send('/save_1')
         self.assertIn('320/2600', self.send('/today'))
         self.assertIn('320 → 640', self.send('/food fries 320', 2))
 
     def test_conversational_correction_replaces_pending_preview(self):
+        self.predictions.extend(dict(kind='food', name='fries', quantity=1, kcal=n) for n in (500, 320))
         self.send('fries 500 calories')
         self.assertIn('0 → 320', self.send('Actually, fries 320 cals', 2))
         self.assertIn('No matching', self.send('/save_1'))
@@ -94,6 +115,7 @@ class TelegramTest(unittest.TestCase):
         return self.history.db.execute('SELECT input, target, outcome FROM training_examples').fetchall()
 
     def test_correction_pairs_original_with_saved_result_only(self):
+        self.predictions.append(dict(kind='lift', name='bench', lb=225, reps=10, sets=1))
         self.send('bench 225 for 10')
         self.send('/correct /lift incline bench 225 10 3', 2)
         self.send('/save_1')
@@ -105,6 +127,7 @@ class TelegramTest(unittest.TestCase):
         self.assertIn('Incline Bench: 3 ×', self.send('/today'))
 
     def test_rejections_failed_saves_and_expiry(self):
+        self.predictions.extend(dict(kind='weight', lb=n) for n in range(170, 174))
         self.send('weight 170')
         self.send('/cancel')
         self.send('weight 171', 2)
@@ -125,6 +148,7 @@ class TelegramTest(unittest.TestCase):
         self.assertIn('No matching', self.send('/save_4'))
 
     def test_private_erasure_preserves_workouts(self):
+        self.predictions.append(dict(kind='weight', lb=180))
         self.send('weight 177', sender=12)
         self.send('/start private-pairing-code')
         self.assertEqual(self.history.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0], 0)
@@ -136,6 +160,47 @@ class TelegramTest(unittest.TestCase):
         self.send('/erase_3')
         self.assertEqual(self.history.db.execute('SELECT COUNT(*) FROM messages').fetchone()[0], 0)
         self.assertIn('180 lb', self.send('/today'))
+
+    def test_quantity_overrides_incorrect_model_math(self):
+        self.predictions.append(dict(kind='food', name='sausage burritos', quantity=1, kcal=310))
+        preview = self.send('ate 2 310 cal sausage burritos')
+        self.assertIn('620 kcal', preview)
+        self.assertIn('0/2600', self.send('/today'))
+        self.assertIn('1980 remaining', self.send('/save_1'))
+        self.assertIn('620/2600', self.send('/today'))
+        self.assertEqual(json.loads(self.examples()[0][1]),
+                         dict(kind='food', name='sausage burritos', quantity=2, kcal=310))
+
+    def test_edit_delete_and_stale_confirmation(self):
+        self.predictions.extend([dict(kind='update_food', name='fries', kcal=400),
+                                 dict(kind='delete_food', name='fries')])
+        self.send('/food fries 320')
+        self.send('/save_1')
+        self.assertIn('400 kcal', self.send('change fries to 400 calories', 2))
+        self.assertIn('320/2600', self.send('/today'))
+        self.assertIn('400/2600', self.send('/save_2'))
+        self.send('delete fries', 3)
+        tg.api('foods/1/adjust', dict(date='2024-12-31', food_name='fries', previous_calories=400,
+                                     action='update', calories=410))
+        self.assertIn('failed', self.send('/save_3'))
+        self.assertIn('410/2600', self.send('/today'))
+        self.send('/delete 1', 4)
+        self.assertIn('0/2600', self.send('/save_4'))
+
+    def test_read_tools_and_untrusted_outputs(self):
+        self.predictions.extend([dict(kind='weight_history', days=7), dict(kind='workout_history', days=7),
+                                 dict(kind='calorie_target'), dict(kind='delete_food', name='bread'),
+                                 dict(kind='weight', lb=999)])
+        self.send('/weight 170')
+        self.send('/save_1')
+        self.send('/lift curls 30 10 3', 2)
+        self.send('/save_2')
+        self.assertIn('170 lb', self.send('show my weight history'))
+        self.assertIn('Curls', self.send('show my past workouts'))
+        self.assertIn('2600 kcal', self.send('what is my calorie target?'))
+        self.assertIn('Nothing saved', self.send('What did I eat?'))
+        self.assertIn('Nothing saved', self.send('I weighed 150'))
+        self.assertIsNone(self.bot.pending)
 
     def test_bad_values_and_stale_previews(self):
         self.send('/lift curls 25 12 3')
