@@ -1,0 +1,12 @@
+{
+  "revision": "732156b7afc753895f369cb0d658081aee04d45f",
+  "cpu": "Intel Celeron N3350",
+  "model": "Qwen3-0.6B-Q8_0.gguf",
+  "scope": "Single parse call on the deployed server; no Telegram transport or workout write",
+  "input": "ate 2 310 cal sausage burritos",
+  "prediction": {"kind": "food", "name": "sausage burritos", "quantity": 2, "kcal": 310},
+  "total_kcal": 620,
+  "model_ms": 29963,
+  "prompt_tokens": 188,
+  "completion_tokens": 38
+}
