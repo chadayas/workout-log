@@ -47,9 +47,35 @@ workout_history(days): past exercises
 Default days 7.'''
 
 
+_SMALL = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split()
+_COUNTS = {word: n for n, word in enumerate(_SMALL)}
+for _tens, _word in enumerate('twenty thirty forty fifty sixty seventy eighty ninety'.split(), 2):
+    _COUNTS[_word] = _tens * 10
+    for _unit in range(1, 10):
+        _COUNTS[f'{_word} {_SMALL[_unit]}'] = _tens * 10 + _unit
+_COUNTS['one hundred'] = 100
+_COUNT = re.compile(r'\b(?:\d+(?:\.\d+)?|' + '|'.join(reversed(_COUNTS)) + r')\b')
+
+
+def _meal_quantity(text, amount):
+    if (re.match(r'[\s,]*(?:in\s+)?(?:total|altogether|combined)\b', text[amount.end():], re.I)
+            or re.search(r'\b(?:total|combined)(?:\s+of)?\s*$', text[:amount.start()], re.I)):
+        return 1
+    prefix = text[:amount.start()].lower().replace('-', ' ')
+    counts = list(_COUNT.finditer(prefix))
+    if counts and re.fullmatch(r'\s*[x×]?\s*', prefix[counts[-1].end():]):
+        count = counts[-1].group()
+    elif re.search(r'\b(?:each|apiece|per item)\b', text, re.I):
+        if len(counts) != 1:
+            raise ValueError('Ambiguous count')
+        count = counts[0].group()
+    else:
+        return 1
+    return _COUNTS[count] if count in _COUNTS else int(count)
+
+
 def call(text, generate, trace):
-    # Constrain side effects before decoding. Questions can't become writes;
-    # requesting a change must never silently append another meal.
+    # Keep standalone questions read-only; allow a meal followed by a question.
     prompt, allowed = PROMPT, tuple(SCHEMAS)
     if re.match(r'(?:please )?(?:change|update|edit|adjust|remove|delete)\b', text, re.I):
         prompt = 'Choose update_food to change meal calories, delete_food to remove a meal. Copy name and kcal.'
@@ -57,6 +83,9 @@ def call(text, generate, trace):
     elif re.search(r'\bhistory\b', text, re.I) and re.search(r'\b(weight|workouts?|exercises?|weigh-ins?)\b', text, re.I):
         prompt = 'Choose weight_history for past weigh-ins or workout_history for exercise records. Return days (default 7).'
         allowed = ('weight_history', 'workout_history')
+    elif (_COUNT.match(text.lower()) and
+          re.search(r'\d+\s*(?:kcals?|cals?|calories)\b[^?]+[,;.!]\s*(?:what|how)\b', text, re.I)):
+        allowed = ('food', *READ)
     elif re.match(r'(?:what|how|why|show|tell|is|are|should|recommend|explain|history)\b', text, re.I) or (
             not re.search(r'\b(?:ate|had|log|add|did|drank)\b', text, re.I)
             and re.search(r'\?|\bhistory\b', text, re.I)):
@@ -97,10 +126,7 @@ def call(text, generate, trace):
             raise ValueError('Multiple calorie amounts')
         if amounts:
             amount = amounts[0]
-            count = re.search(r'\b(\d+)(?:\s*[x×]\s*|\s+)$', text[:amount.start()], re.I)
-            quantity = int(count[1]) if count else 1
-            if not count and re.search(r'\b(each|apiece|per item)\b', text, re.I):
-                quantity = values_count(text[:amount.start()])
+            quantity = _meal_quantity(text, amount)
             kcal = int(amount[1])
         if not 1 <= quantity <= 100 or not 0 < kcal * quantity <= 100000:
             raise ValueError('Invalid meal quantity')
@@ -120,10 +146,3 @@ def call(text, generate, trace):
             for key in macro_schema['required']:
                 values[key] = macros[key]
     return values
-
-
-def values_count(prefix):
-    counts = re.findall(r'\b\d+\b', prefix)
-    if len(counts) != 1:
-        raise ValueError('Ambiguous count')
-    return int(counts[0])

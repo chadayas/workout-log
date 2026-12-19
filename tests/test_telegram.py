@@ -181,6 +181,30 @@ class TelegramTest(unittest.TestCase):
         self.send('/erase_15', 16)
         self.assertEqual(self.history.db.execute('SELECT COUNT(*) FROM call_metrics').fetchone()[0], 0)
 
+    def test_spelled_out_pizza_count_survives_preview_save_and_training(self):
+        self.predictions.append(dict(kind='food', name='pizzas', quantity=2, kcal=390))
+        preview = self.send('I ate two 390 cal pizzas', 101)
+        self.assertIn('2 × pizzas at 390 kcal each: 780 kcal', preview)
+        self.assertIn('0 → 780', preview)
+        self.assertIn('0/2600', self.send('/today'))
+        self.assertIn('780/2600', self.send('/save_101'))
+        self.assertEqual(json.loads(self.examples()[0][1]),
+                         dict(kind='food', name='pizzas', quantity=2, kcal=390))
+
+    def test_explicit_per_item_and_combined_calories(self):
+        for text, total in [('I ate TWO 390 cal pizzas today', 780),
+                            ('two pizzas 390 calories each', 780),
+                            ('two pizzas 390 calories total', 390),
+                            ('two pizzas 390 cal combined', 390),
+                            ('two 390 cal pizzas, what is my total?', 780),
+                            ('three 100 kcal tacos', 300),
+                            ('twenty-one 10 cal crackers', 210),
+                            ('2 × 390 kcal pizzas', 780)]:
+            with self.subTest(text=text):
+                name = next(word for word in ('pizzas', 'tacos', 'crackers') if word in text)
+                self.predictions.append(dict(kind='food', name=name, quantity=1, kcal=10))
+                self.assertIn(f'0 → {total} kcal', self.send(text))
+
     def test_quantity_overrides_incorrect_model_math(self):
         self.predictions.append(dict(kind='food', name='sausage burritos', quantity=1, kcal=310))
         preview = self.send('ate 2 310 cal sausage burritos')
